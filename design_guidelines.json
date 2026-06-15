@@ -1,0 +1,112 @@
+{
+  "project_name": "AFS StockTrack",
+  "theme": "Light",
+  "archetype": "1 (Organic & Earthy)",
+  "design_philosophy": "A data-heavy, highly readable mobile-first application focused on operational efficiency. The UI uses strict color-coding to denote specific states (Opening, Closing, Farms) to allow packers and managers to parse dense tables instantly.",
+  "colors": {
+    "background": "#FFFFFF",
+    "surface": "#F8FAFC",
+    "surface_card": "#FFFFFF",
+    "primary": "#2E7D32",
+    "primary_foreground": "#FFFFFF",
+    "accent": "#4A148C",
+    "border": "#E2E8F0",
+    "table": {
+      "header_bg_load_product_date": "#1F3864",
+      "header_text_load_product_date": "#FFFFFF",
+      "header_bg_opening": "#1565C0",
+      "header_text_opening": "#FFFFFF",
+      "header_bg_closing": "#4A148C",
+      "header_text_closing": "#FFFFFF",
+      "row_farm_header_bg": "#2E7D32",
+      "row_farm_header_text": "#FFFFFF",
+      "row_alternate_1": "#F1F8E9",
+      "row_alternate_2": "#DCEDC8",
+      "cell_bg_opening": "#E3F2FD",
+      "cell_text_opening": "#1565C0",
+      "cell_bg_closing": "#EDE7F6",
+      "cell_text_closing": "#4A148C",
+      "cell_bg_closing_changed": "#FFF9C4",
+      "cell_text_closing_changed": "#E65100",
+      "row_farm_total_bg": "#37474F",
+      "row_farm_total_text": "#FFFFFF",
+      "row_grand_total_bg": "#1A237E",
+      "row_grand_total_text": "#FFFFFF",
+      "subrow_rbn_bg": "#F3E5F5",
+      "subrow_rbn_text": "#6A1B9A",
+      "subrow_soft_bg": "#FFF8E1",
+      "subrow_soft_text": "#E65100"
+    }
+  },
+  "typography": {
+    "heading_font": "Manrope",
+    "body_font": "IBM Plex Sans",
+    "rules": {
+      "h1": "text-3xl font-black tracking-tight text-slate-900",
+      "h2": "text-2xl font-bold tracking-tight text-slate-800",
+      "table_headers": "text-xs font-bold uppercase tracking-wider",
+      "data_cells": "text-sm font-medium",
+      "subrow_text": "text-xs italic"
+    }
+  },
+  "layout": {
+    "strategy": "Mobile-first, full-width data tables, sticky headers, fixed bottom navigation.",
+    "spacing": "Dense in tables (p-2 to p-3) to fit columns. Generous in dashboard cards (p-6).",
+    "radius": "rounded-lg for cards, rounded-none for inner table cells."
+  },
+  "components": {
+    "bottom_navigation": {
+      "style": "Fixed bottom, glassmorphism backdrop-blur-xl bg-white/90 border-t border-slate-200",
+      "icons": "lucide-react (Home, LayoutList, PlusCircle, History, Settings)",
+      "active_state": "text-[#2E7D32]"
+    },
+    "ai_command_bar": {
+      "position": "Pinned immediately above bottom navigation",
+      "style": "Floating pill shape, shadow-lg, bg-white border border-slate-200 p-2 mx-4 mb-2 flex items-center gap-2 rounded-full",
+      "icon": "Sparkles (lucide-react) in text-[#4A148C]"
+    },
+    "stat_cards": {
+      "style": "Flat solid surfaces with subtle 1px border. Deeply colored text values based on the metric.",
+      "metrics": [
+        {"name": "Total Opening Bins", "color": "#1565C0"},
+        {"name": "Total Closing Bins", "color": "#4A148C"},
+        {"name": "Loads In Today", "color": "#2E7D32"}
+      ]
+    },
+    "buttons": {
+      "primary": "bg-[#2E7D32] hover:bg-[#1B5E20] text-white font-bold rounded-lg px-6 py-3 transition-transform active:scale-95"
+    },
+    "tables": {
+      "style": "Strict adherence to user-provided color matrix. Border collapse. No rounded corners inside table.",
+      "interactions": "Eye icon toggles visibility of soft/rebin rows. Pull-to-refresh wrapper."
+    }
+  },
+  "media": {
+    "image_urls": [
+      {
+        "url": "https://images.unsplash.com/photo-1546548970-71785318a17b?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHwxfHxjaXRydXMlMjBmcnVpdCUyMGlsbHVzdHJhdGlvbnxlbnwwfHx8fDE3ODE1NTc2Mjl8MA&ixlib=rb-4.1.0&q=85",
+        "category": "logo_illustration",
+        "description": "Citrus fruit illustration used for AFS logo and login screen background accent."
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1590502593747-42a996133562?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Nzh8MHwxfHNlYXJjaHwxfHxmcmVzaCUyMGxlbW9uc3xlbnwwfHx8fDE3ODE1NTc2Mjl8MA&ixlib=rb-4.1.0&q=85",
+        "category": "background_accent",
+        "description": "Fresh lemons image for empty states or generic farm backgrounds."
+      }
+    ]
+  },
+  "testing": {
+    "rules": "All interactive elements must have data-testid attributes (e.g., data-testid='login-submit-button', data-testid='ai-command-input')."
+  },
+  "instructions_to_main_agent": [
+    "Strictly apply the exact hex colors from the 'colors' section for the stock balance table.",
+    "Implement the Stock Balance table grouped by Farm, using alternating row colors (#F1F8E9 and #DCEDC8).",
+    "Use Manrope for headings and IBM Plex Sans for body/table data.",
+    "Place the AI command bar right above the bottom navigation bar with a Sparkles icon.",
+    "Implement the 'Detail/Full/Closing' view modes as a segmented control or toggle in the table header.",
+    "Add an eye icon to toggle the soft bins / rebins subrows.",
+    "Login screen must feature the citrus fruit illustration and AFS branding prominently.",
+    "Make sure the grand totals and farm totals match the exact background and text colors defined in the user choices.",
+    "Use lucide-react for all icons and strictly use data-testid on all interactive elements."
+  ]
+}
