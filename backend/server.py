@@ -1,58 +1,185 @@
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
+"""AFS StockTrack backend — proxies AI natural-language commands through
+Gemini 2.5 Flash via the Emergent LLM key, returning a structured JSON
+action that the Expo client executes against Supabase.
 
+All inventory state (loads, farms, stock_days, soft_bins, rebins, transactions,
+profiles, auth) lives in the user's Supabase project. This backend is intentionally
+thin — just AI parsing.
+"""
+import json
+import logging
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from dotenv import load_dotenv
+from emergentintegrations.llm.chat import LlmChat, UserMessage
+from fastapi import APIRouter, FastAPI, HTTPException
+from pydantic import BaseModel
+from starlette.middleware.cors import CORSMiddleware
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 
-# Create the main app without a prefix
-app = FastAPI()
-
-# Create a router with the /api prefix
+app = FastAPI(title="AFS StockTrack API")
 api_router = APIRouter(prefix="/api")
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger("afs")
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+SYSTEM_PROMPT = """You are AFS StockTrack AI, a fruit bin inventory assistant for
+Allies Fruit Supply (AFS), a fruit packing operation in South Africa.
 
-# Add your routes to the router instead of directly to app
+The user manages daily bin stock loads grouped by farm.
+Known farms: Colo Fresh, Groenkloof, C/Select, Citrus Select, GHS,
+Olympus, Nordhoek, Select, AM Fresh, GHV.
+Accept abbreviations and typos:
+"colo"="Colo Fresh", "c select"="C/Select", "ghs"="GHS",
+"groen"="Groenkloof", "amfresh"="AM Fresh".
+Products: Oranges, Lemons, Nartjies (also spelled Naartjies).
+
+Return ONLY a single valid JSON object.
+No explanation. No markdown. No extra text. Only raw JSON.
+
+{
+  "action": "ADD_LOAD" | "DEDUCT" | "SOFT_BIN" | "REBIN" | "GET_BALANCE" | "END_DAY" | "EXPORT_PDF" | "QUERY" | "UNKNOWN",
+  "farm": "matched farm name or null",
+  "product": "Oranges" | "Lemons" | "Nartjies" | "Other" | null,
+  "qty": number or null,
+  "date_received": "YYYY-MM-DD or null",
+  "fruit_sizes": "T40=6 | T48=19 or null",
+  "parent_load_label": "L1 / L2 / OS or null",
+  "view_mode": "CLOSING" | "FULL" | "DETAIL" | null,
+  "note": "any extra detail or null",
+  "message": "short friendly confirmation message"
+}
+
+Examples:
+
+User: "add 78 bins oranges from c select"
+{"action":"ADD_LOAD","farm":"C/Select","product":"Oranges","qty":78,"date_received":null,"fruit_sizes":null,"parent_load_label":null,"view_mode":null,"note":null,"message":"Added 78 bins of Oranges from C/Select"}
+
+User: "we sold 18 bins colo fresh nartjies"
+{"action":"DEDUCT","farm":"Colo Fresh","product":"Nartjies","qty":18,"date_received":null,"fruit_sizes":null,"parent_load_label":null,"view_mode":null,"note":"FIFO","message":"Deducting 18 Nartjies bins from Colo Fresh — oldest load first"}
+
+User: "book 3 rebins on c select l1"
+{"action":"REBIN","farm":"C/Select","product":null,"qty":3,"date_received":null,"fruit_sizes":null,"parent_load_label":"L1","view_mode":null,"note":null,"message":"Booked 3 rebins on C/Select L1"}
+
+User: "2 soft bins groenkloof l2"
+{"action":"SOFT_BIN","farm":"Groenkloof","product":null,"qty":2,"date_received":null,"fruit_sizes":null,"parent_load_label":"L2","view_mode":null,"note":null,"message":"Booked 2 soft bins on Groenkloof L2"}
+
+User: "give me the stock balance"
+{"action":"GET_BALANCE","farm":null,"product":null,"qty":null,"date_received":null,"fruit_sizes":null,"parent_load_label":null,"view_mode":"CLOSING","note":null,"message":"Here is today's closing balance"}
+
+User: "end of day"
+{"action":"END_DAY","farm":null,"product":null,"qty":null,"date_received":null,"fruit_sizes":null,"parent_load_label":null,"view_mode":null,"note":null,"message":"Starting end of day process..."}
+
+User: "export pdf"
+{"action":"EXPORT_PDF","farm":null,"product":null,"qty":null,"date_received":null,"fruit_sizes":null,"parent_load_label":null,"view_mode":null,"note":null,"message":"Generating PDF of today's balance..."}
+"""
+
+
+class AICommandRequest(BaseModel):
+    text: str
+    session_id: Optional[str] = None
+
+
+class AICommandResponse(BaseModel):
+    action: str
+    farm: Optional[str] = None
+    product: Optional[str] = None
+    qty: Optional[float] = None
+    date_received: Optional[str] = None
+    fruit_sizes: Optional[str] = None
+    parent_load_label: Optional[str] = None
+    view_mode: Optional[str] = None
+    note: Optional[str] = None
+    message: str
+
+
+def strip_json_fences(text: str) -> str:
+    """Remove markdown code fences and isolate the first JSON object."""
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+    cleaned = re.sub(r"```\s*$", "", cleaned)
+    # Grab the first { … } block in case the model added prose.
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    return match.group(0) if match else cleaned
+
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"service": "AFS StockTrack", "status": "ok"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+@api_router.get("/health")
+async def health():
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
 
-# Include the router in the main app
+
+@api_router.post("/ai/command", response_model=AICommandResponse)
+async def ai_command(req: AICommandRequest):
+    if not req.text or not req.text.strip():
+        raise HTTPException(status_code=400, detail="Empty command text")
+
+    session_id = req.session_id or str(uuid.uuid4())
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message=SYSTEM_PROMPT,
+    ).with_model("gemini", "gemini-2.5-flash")
+
+    try:
+        raw = await chat.send_message(UserMessage(text=req.text))
+    except Exception as exc:
+        logger.exception("Gemini call failed")
+        raise HTTPException(status_code=502, detail=f"AI provider error: {exc}") from exc
+
+    cleaned = strip_json_fences(raw or "")
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        logger.warning("Failed to parse AI JSON. Raw=%s", raw)
+        return AICommandResponse(
+            action="UNKNOWN",
+            message="Sorry, I couldn't understand that. Try rephrasing.",
+        )
+
+    # Normalize action string
+    action = (parsed.get("action") or "UNKNOWN").upper()
+    valid_actions = {
+        "ADD_LOAD", "DEDUCT", "SOFT_BIN", "REBIN",
+        "GET_BALANCE", "END_DAY", "EXPORT_PDF", "QUERY", "UNKNOWN",
+    }
+    if action not in valid_actions:
+        action = "UNKNOWN"
+
+    return AICommandResponse(
+        action=action,
+        farm=parsed.get("farm"),
+        product=parsed.get("product"),
+        qty=parsed.get("qty"),
+        date_received=parsed.get("date_received"),
+        fruit_sizes=parsed.get("fruit_sizes"),
+        parent_load_label=parsed.get("parent_load_label"),
+        view_mode=parsed.get("view_mode"),
+        note=parsed.get("note"),
+        message=parsed.get("message") or "Done.",
+    )
+
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -62,14 +189,3 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
