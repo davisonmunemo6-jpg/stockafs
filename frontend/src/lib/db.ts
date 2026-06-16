@@ -445,6 +445,78 @@ export async function endOfDay(stockDayId: string, stockDayDate: string, userId:
   return tomorrowDay;
 }
 
+// ---------- Carry forward / reset ----------
+
+/**
+ * Pulls all non-depleted loads from the most recent prior stock day and
+ * inserts them as OS loads on the target stock day. Skips if the target
+ * already has OS loads for the same farm+product+date_received (so this
+ * is safe to run repeatedly).
+ *
+ * Returns the number of loads carried over.
+ */
+export async function carryForwardFromLatestDay(
+  targetStockDayId: string,
+  targetDate: string
+): Promise<{ count: number; sourceDayDate: string | null }> {
+  // Find the most recent stock_day strictly before targetDate.
+  const allDays = await supa.select<StockDay>('stock_days', {
+    order: { column: 'day_date', ascending: false },
+    limit: 50,
+  });
+  const prior = allDays.find((d) => d.day_date < targetDate);
+  if (!prior) return { count: 0, sourceDayDate: null };
+
+  const sourceLoads = await listLoadsForDay(prior.id, false);
+  if (sourceLoads.length === 0) return { count: 0, sourceDayDate: prior.day_date };
+
+  // Existing OS loads on target to avoid duplicates
+  const existing = await listLoadsForDay(targetStockDayId, true);
+  const existingKey = new Set(
+    existing
+      .filter((l) => l.is_os)
+      .map((l) => `${l.farm_id}|${l.product}|${l.date_received}`)
+  );
+
+  let count = 0;
+  for (const load of sourceLoads) {
+    if (load.current_qty <= 0) continue;
+    const key = `${load.farm_id}|${load.product}|${load.date_received}`;
+    if (existingKey.has(key)) continue;
+    const inserted = await supa.insert<Load>('loads', {
+      stock_day_id: targetStockDayId,
+      farm_id: load.farm_id,
+      label: 'OS',
+      product: load.product,
+      date_received: load.date_received,
+      opening_qty: load.current_qty,
+      current_qty: load.current_qty,
+      fruit_sizes: load.fruit_sizes,
+      is_os: true,
+      is_depleted: false,
+    });
+    await logTransaction({
+      load_id: inserted[0].id,
+      stock_day_id: targetStockDayId,
+      farm_id: load.farm_id,
+      action: 'CARRYOVER',
+      qty_change: load.current_qty,
+      note: `pulled from ${prior.day_date}`,
+      performed_by: null,
+    });
+    count += 1;
+  }
+  return { count, sourceDayDate: prior.day_date };
+}
+
+/** Hard-delete all loads (and their soft_bins/rebins) for a stock day. */
+export async function clearLoadsForDay(stockDayId: string): Promise<void> {
+  await supa.remove('soft_bins', { stock_day_id: stockDayId });
+  await supa.remove('rebins', { stock_day_id: stockDayId });
+  await supa.remove('transactions', { stock_day_id: stockDayId });
+  await supa.remove('loads', { stock_day_id: stockDayId });
+}
+
 // ---------- Farm matching helper for AI commands ----------
 
 export function matchFarmName(input: string | null, farms: Farm[]): Farm | null {

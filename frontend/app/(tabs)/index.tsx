@@ -20,10 +20,12 @@ import { useAuth } from '@/src/lib/auth';
 import { dayLabel } from '@/src/lib/dateUtils';
 import {
   buildBalance,
+  carryForwardFromLatestDay,
   getOrCreateStockDay,
   listRecentTransactions,
   todayISO,
 } from '@/src/lib/db';
+import { subscribeToStockDay } from '@/src/lib/realtime';
 import type { BalanceSnapshot } from '@/src/lib/types';
 import { toast } from '@/src/components/Toast';
 
@@ -34,6 +36,7 @@ export default function HomeScreen() {
   const [activity, setActivity] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [carrying, setCarrying] = useState(false);
 
   const today = todayISO();
 
@@ -61,6 +64,34 @@ export default function HomeScreen() {
       load();
     }, [load])
   );
+
+  // Realtime: re-fetch on any DB change affecting today
+  useEffect(() => {
+    if (!snapshot?.stockDay?.id) return;
+    const unsub = subscribeToStockDay({
+      stockDayId: snapshot.stockDay.id,
+      onChange: () => load(),
+    });
+    return unsub;
+  }, [snapshot?.stockDay?.id, load]);
+
+  const handleCarryForward = useCallback(async () => {
+    if (!snapshot) return;
+    setCarrying(true);
+    try {
+      const res = await carryForwardFromLatestDay(snapshot.stockDay.id, snapshot.stockDay.day_date);
+      if (res.count === 0) {
+        toast('No prior open loads to carry forward.', 'info');
+      } else {
+        toast(`Carried ${res.count} loads from ${res.sourceDayDate} as today's opening stock.`, 'success');
+        await load();
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Carry forward failed', 'error');
+    } finally {
+      setCarrying(false);
+    }
+  }, [snapshot, load]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -107,6 +138,28 @@ export default function HomeScreen() {
           </View>
         ) : (
           <>
+            {snapshot && snapshot.groups.length === 0 ? (
+              <TouchableOpacity
+                style={styles.banner}
+                onPress={handleCarryForward}
+                disabled={carrying}
+                testID="home-carry-forward-banner"
+              >
+                <Ionicons name="cloud-download-outline" size={22} color={COLORS.primary} />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.bannerTitle}>Pull yesterday&apos;s stock into today</Text>
+                  <Text style={styles.bannerSubtitle}>
+                    Today&apos;s balance is empty. Tap to carry forward open balances from the latest day.
+                  </Text>
+                </View>
+                {carrying ? (
+                  <ActivityIndicator color={COLORS.primary} />
+                ) : (
+                  <Ionicons name="arrow-forward-circle" size={26} color={COLORS.primary} />
+                )}
+              </TouchableOpacity>
+            ) : null}
+
             <View style={styles.statsRow}>
               <StatCard
                 label="Total Opening Bins"
@@ -344,4 +397,26 @@ const styles = StyleSheet.create({
   activityNote: { fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
   activityQty: { fontSize: 14, fontWeight: '800', color: COLORS.text },
   empty: { color: COLORS.textMuted, textAlign: 'center', padding: 14, fontSize: 13 },
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+  },
+  bannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.text,
+    letterSpacing: 0.3,
+  },
+  bannerSubtitle: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginTop: 2,
+    lineHeight: 14,
+  },
 });

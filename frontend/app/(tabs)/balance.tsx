@@ -20,6 +20,7 @@ import { weekdayTitle } from '@/src/lib/dateUtils';
 import { buildBalance, getOrCreateStockDay, todayISO } from '@/src/lib/db';
 import { exportBalancePdf } from '@/src/lib/pdf';
 import { BalanceTable } from '@/src/components/BalanceTable';
+import { subscribeToStockDay } from '@/src/lib/realtime';
 import { toast } from '@/src/components/Toast';
 import type { BalanceSnapshot, ViewMode } from '@/src/lib/types';
 
@@ -53,6 +54,16 @@ export default function BalanceScreen() {
       load();
     }, [load])
   );
+
+  // Realtime: auto-refresh when anything for this stock day changes
+  useEffect(() => {
+    if (!snapshot?.stockDay?.id) return;
+    const unsub = subscribeToStockDay({
+      stockDayId: snapshot.stockDay.id,
+      onChange: () => load(),
+    });
+    return unsub;
+  }, [snapshot?.stockDay?.id, load]);
 
   // Handle AI "export pdf" deep param
   useEffect(() => {

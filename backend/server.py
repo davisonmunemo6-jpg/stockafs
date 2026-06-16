@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +18,8 @@ from typing import Optional
 
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage
-from fastapi import APIRouter, FastAPI, HTTPException
+from emergentintegrations.llm.openai.speech_to_text import OpenAISpeechToText
+from fastapi import APIRouter, FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 
@@ -178,6 +180,46 @@ async def ai_command(req: AICommandRequest):
         note=parsed.get("note"),
         message=parsed.get("message") or "Done.",
     )
+
+
+@api_router.post("/ai/transcribe")
+async def ai_transcribe(file: UploadFile = File(...)):
+    """Transcribe an audio file (m4a/mp3/wav/webm/...) via Whisper-1
+    through the Emergent LLM key. Returns plain transcript text.
+    """
+    if not file:
+        raise HTTPException(status_code=400, detail="Missing audio file")
+
+    # Persist upload to a temp file so litellm/openai can read from disk.
+    suffix = Path(file.filename or "audio.m4a").suffix.lower() or ".m4a"
+    if suffix.lstrip(".") not in {"mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"}:
+        suffix = ".m4a"
+
+    tmp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            data = await file.read()
+            tmp.write(data)
+            tmp_path = tmp.name
+
+        stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
+        with open(tmp_path, "rb") as fh:
+            result = await stt.transcribe(file=fh, model="whisper-1", response_format="json")
+        text = getattr(result, "text", None)
+        if text is None and isinstance(result, dict):
+            text = result.get("text")
+        if not text:
+            text = str(result)
+        return {"text": text}
+    except Exception as exc:
+        logger.exception("Transcription failed")
+        raise HTTPException(status_code=502, detail=f"Transcription error: {exc}") from exc
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 app.include_router(api_router)

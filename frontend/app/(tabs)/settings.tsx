@@ -19,7 +19,15 @@ import { useFocusEffect } from 'expo-router';
 
 import { COLORS } from '@/src/lib/colors';
 import { useAuth } from '@/src/lib/auth';
-import { archiveFarm, createFarm, listFarms } from '@/src/lib/db';
+import {
+  archiveFarm,
+  carryForwardFromLatestDay,
+  clearLoadsForDay,
+  createFarm,
+  getOrCreateStockDay,
+  listFarms,
+  todayISO,
+} from '@/src/lib/db';
 import { storage } from '@/src/utils/storage';
 import { toast } from '@/src/components/Toast';
 import type { Farm } from '@/src/lib/types';
@@ -95,6 +103,35 @@ export default function SettingsScreen() {
     }
   };
 
+  const [busy, setBusy] = useState(false);
+
+  const handleCarryForward = async () => {
+    setBusy(true);
+    try {
+      const day = await getOrCreateStockDay(todayISO());
+      const res = await carryForwardFromLatestDay(day.id, day.day_date);
+      if (res.count === 0) toast('No prior open balances found.', 'info');
+      else toast(`Carried ${res.count} loads from ${res.sourceDayDate}.`, 'success');
+    } catch (e: any) {
+      toast(e?.message || 'Failed', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetToday = async () => {
+    setBusy(true);
+    try {
+      const day = await getOrCreateStockDay(todayISO());
+      await clearLoadsForDay(day.id);
+      toast("Cleared today's loads.", 'success');
+    } catch (e: any) {
+      toast(e?.message || 'Failed to reset', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.wrap} edges={['top']} testID="settings-screen">
       <ScrollView contentContainerStyle={styles.scroll}>
@@ -111,6 +148,33 @@ export default function SettingsScreen() {
             <Ionicons name="log-out-outline" size={16} color="#FFFFFF" />
             <Text style={styles.signOutText}>SIGN OUT</Text>
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>TODAY&apos;S BALANCE</Text>
+          <Text style={styles.muted}>
+            Sync today&apos;s opening stock from the latest day in your database, or wipe today and start fresh.
+          </Text>
+          <TouchableOpacity
+            style={[styles.carryBtn, busy && { opacity: 0.6 }]}
+            onPress={handleCarryForward}
+            disabled={busy}
+            testID="settings-carry-forward"
+          >
+            <Ionicons name="cloud-download-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.carryBtnText}>CARRY FORWARD OPEN BALANCES</Text>
+          </TouchableOpacity>
+          {isAdmin ? (
+            <TouchableOpacity
+              style={[styles.resetBtn, busy && { opacity: 0.6 }]}
+              onPress={handleResetToday}
+              disabled={busy}
+              testID="settings-reset-today"
+            >
+              <Ionicons name="trash" size={16} color="#B91C1C" />
+              <Text style={styles.resetBtnText}>RESET TODAY (DELETE ALL OF TODAY&apos;S LOADS)</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <View style={styles.card}>
@@ -254,6 +318,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   signOutText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12, letterSpacing: 0.8 },
+  carryBtn: {
+    marginTop: 12,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 12,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  carryBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12, letterSpacing: 0.6 },
+  resetBtn: {
+    marginTop: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingVertical: 12,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  resetBtnText: { color: '#B91C1C', fontWeight: '800', fontSize: 11, letterSpacing: 0.4, textAlign: 'center' },
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
